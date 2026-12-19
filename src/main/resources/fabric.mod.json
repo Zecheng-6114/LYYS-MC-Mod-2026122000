@@ -1,0 +1,38 @@
+{
+	"schemaVersion": 1,
+	"id": "lyys-mc-mod-2026122000",
+	"version": "${version}",
+	"name": "LYYS MC Mod 2026122000",
+	"description": "A Minecraft Mod",
+	"authors": [
+		"Zecheng_6114"
+	],
+	"contact": {
+		"homepage": "https://gitee.com/Zecheng_6114/lyys-mc-mod-2026122000",
+		"sources": "https://gitee.com/Zecheng_6114/lyys-mc-mod-2026122000"
+	},
+	"license": "GPL-3.0-only",
+	"icon": "assets/lyys-mc-mod-2026122000/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"lyysmcmod2026122000.LYYSMCMod2026122000"
+		],
+		"client": [
+			"lyysmcmod2026122000.client.LYYSMCMod2026122000Client"
+		]
+	},
+	"mixins": [
+		"lyys-mc-mod-2026122000.mixins.json",
+		{
+			"config": "lyys-mc-mod-2026122000.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
