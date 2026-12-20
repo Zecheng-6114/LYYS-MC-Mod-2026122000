@@ -12,8 +12,8 @@ import com.mojang.renderpearl.api.pipeline.PolygonMode;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPassLayout;
 import com.mojang.renderpearl.api.pipeline.UniformType;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.pipeline.RenderPipelines;
 import net.minecraft.client.renderer.pipeline.variant.TerrainRenderPipelineVariant;
@@ -26,9 +26,13 @@ public final class GlassPipelines {
 	/** 最多支持的叠加玻璃层数（与 glass_composite.fsh 中的 LYYS_MAX_LAYERS 保持一致） */
 	public static final int MAX_LAYERS = 12;
 
-	// 玻璃 G-buffer：两张 RGBA16F 颜色附件（位置+种类索引 / 法线+边缘权重）+ 深度附件
+	// 玻璃 G-buffer：两张 RGBA16F 颜色附件（位置+种类索引 / 法线）+ 深度附件
 	public static final RenderPassLayout GLASS_LAYER_LAYOUT = RenderPassLayout.simple(
 		"LYYS Glass Layer", GpuFormat.RGBA16_FLOAT, GpuFormat.RGBA16_FLOAT, GpuFormat.D32_FLOAT
+	);
+	// 自适应层数统计用的低分辨率单通道目标
+	public static final RenderPassLayout STATS_LAYOUT = RenderPassLayout.simple(
+		"LYYS Glass Stats", GpuFormat.R8_UNORM
 	);
 
 	public static final BindGroupLayout GLASS_TABLE = BindGroupLayout.builder()
@@ -65,9 +69,11 @@ public final class GlassPipelines {
 	}
 
 	private static final DepthStencilState LAYER_DEPTH = new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true);
-	private static final Map<SuppressKey, RenderPipeline> SUPPRESS_CACHE = new HashMap<>();
-	private static final Map<LayerKey, RenderPipeline> LAYER_CACHE = new HashMap<>();
+	private static final Map<SuppressKey, RenderPipeline> SUPPRESS_CACHE = new ConcurrentHashMap<>();
+	private static final Map<LayerKey, RenderPipeline> LAYER_CACHE = new ConcurrentHashMap<>();
 	private static volatile RenderPipeline compositePipeline;
+	private static volatile RenderPipeline statsPipeline;
+	private static volatile boolean statsPipelineFailed;
 
 	private GlassPipelines() {
 	}
@@ -89,10 +95,44 @@ public final class GlassPipelines {
 	}
 
 	public static RenderPipeline composite() {
-		if (compositePipeline == null) {
-			compositePipeline = buildComposite();
+		RenderPipeline pipeline = compositePipeline;
+		if (pipeline == null) {
+			pipeline = buildComposite();
+			compositePipeline = pipeline;
 		}
-		return compositePipeline;
+		return pipeline;
+	}
+
+	/** 自适应层数统计管线；创建失败时返回 null（调用方回退到固定层数）。 */
+	public static RenderPipeline stats() {
+		if (statsPipelineFailed) {
+			return null;
+		}
+		RenderPipeline pipeline = statsPipeline;
+		if (pipeline == null) {
+			try {
+				pipeline = buildStats();
+				statsPipeline = pipeline;
+			} catch (Throwable t) {
+				statsPipelineFailed = true;
+				LOGGER.error("LYYS glass stats pipeline unavailable, adaptive layers disabled", t);
+				return null;
+			}
+		}
+		return pipeline;
+	}
+
+	private static void applyTerrainVertex(final RenderPipeline.Builder builder, final boolean multiDraw) {
+		TerrainRenderPipelineVariant variant = TerrainRenderPipelineVariant.TRANSLUCENT;
+		int texelSize = BindGroupLayouts.TERRAIN_VERTEX_TEXEL_FORMAT.blockSize();
+		builder.withShaderDefine("PER_FACE_INCREMENT", variant.vertexFaceSize() / texelSize)
+			.withShaderDefine("PER_BAKED_FACE_INCREMENT", variant.vertexBakedFaceSize() / texelSize)
+			.withShaderDefine("PER_BAKED_FACE_VERTEX_INCREMENT", variant.vertexBakedFaceSize() / 4 / texelSize);
+		if (multiDraw) {
+			builder.withVertexBinding(0, DefaultVertexFormat.CHUNK_DATA_INSTANCED).withShaderDefine("MULTIDRAW_TERRAIN");
+		} else {
+			builder.withBindGroupLayout(BindGroupLayouts.CHUNK_SECTION);
+		}
 	}
 
 	private static RenderPipeline buildSuppress(final SuppressKey key) {
@@ -108,16 +148,7 @@ public final class GlassPipelines {
 			.withVertexShader(shaderId("core/glass_suppress"))
 			.withFragmentShader(shaderId("core/glass_suppress"));
 
-		int texelSize = BindGroupLayouts.TERRAIN_VERTEX_TEXEL_FORMAT.blockSize();
-		builder.withShaderDefine("PER_FACE_INCREMENT", variant.vertexFaceSize() / texelSize);
-		builder.withShaderDefine("PER_BAKED_FACE_INCREMENT", variant.vertexBakedFaceSize() / texelSize);
-		builder.withShaderDefine("PER_BAKED_FACE_VERTEX_INCREMENT", variant.vertexBakedFaceSize() / 4 / texelSize);
-
-		if (key.multiDraw) {
-			builder.withVertexBinding(0, DefaultVertexFormat.CHUNK_DATA_INSTANCED).withShaderDefine("MULTIDRAW_TERRAIN");
-		} else {
-			builder.withBindGroupLayout(BindGroupLayouts.CHUNK_SECTION);
-		}
+		applyTerrainVertex(builder, key.multiDraw);
 
 		if (variant.hasAlphaCutout()) {
 			builder.withShaderDefine("ALPHA_CUTOUT", variant.alphaCutoutThreshold());
@@ -148,33 +179,24 @@ public final class GlassPipelines {
 			+ (key.wireframe ? "_wireframe" : "")
 			+ (key.hasWaterMask ? "_water_mask" : "");
 		builder.withLocation(Identifier.fromNamespaceAndPath(NAMESPACE, path));
-		LOGGER.info("Built LYYS suppress pipeline {}", path);
+		LOGGER.debug("Built LYYS suppress pipeline {}", path);
 		return builder.build();
 	}
 
 	private static RenderPipeline buildLayer(final LayerKey key) {
-		TerrainRenderPipelineVariant variant = TerrainRenderPipelineVariant.TRANSLUCENT;
 		RenderPipeline.Builder builder = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
 			.withBindGroupLayout(BindGroupLayouts.FOG)
 			.withBindGroupLayout(BindGroupLayouts.PROJECTION)
 			.withBindGroupLayout(BindGroupLayouts.TERRAIN_INFO)
 			.withBindGroupLayout(BindGroupLayouts.SAMPLER2)
 			.withBindGroupLayout(GLASS_TABLE)
+			.withBindGroupLayout(GLASS_PARAMS)
 			.withPrimitiveTopology(PrimitiveTopology.QUADS)
 			.withDepthStencilState(LAYER_DEPTH)
 			.withVertexShader(shaderId("core/glass"))
 			.withFragmentShader(shaderId("core/glass_layer"));
 
-		int texelSize = BindGroupLayouts.TERRAIN_VERTEX_TEXEL_FORMAT.blockSize();
-		builder.withShaderDefine("PER_FACE_INCREMENT", variant.vertexFaceSize() / texelSize);
-		builder.withShaderDefine("PER_BAKED_FACE_INCREMENT", variant.vertexBakedFaceSize() / texelSize);
-		builder.withShaderDefine("PER_BAKED_FACE_VERTEX_INCREMENT", variant.vertexBakedFaceSize() / 4 / texelSize);
-
-		if (key.multiDraw) {
-			builder.withVertexBinding(0, DefaultVertexFormat.CHUNK_DATA_INSTANCED).withShaderDefine("MULTIDRAW_TERRAIN");
-		} else {
-			builder.withBindGroupLayout(BindGroupLayouts.CHUNK_SECTION);
-		}
+		applyTerrainVertex(builder, key.multiDraw);
 
 		if (key.hasPreviousLayer) {
 			builder.withShaderDefine("HAS_PREVIOUS_LAYER")
@@ -192,7 +214,7 @@ public final class GlassPipelines {
 			+ (key.multiDraw ? "_multi_draw" : "")
 			+ (key.wireframe ? "_wireframe" : "");
 		builder.withLocation(Identifier.fromNamespaceAndPath(NAMESPACE, path));
-		LOGGER.info("Built LYYS glass layer pipeline {}", path);
+		LOGGER.debug("Built LYYS glass layer pipeline {}", path);
 		return builder.build();
 	}
 
@@ -213,7 +235,22 @@ public final class GlassPipelines {
 			.withFragmentShader(shaderId("core/glass_composite"))
 			.withColorTargetState(ColorTargetState.DEFAULT)
 			.withLocation(Identifier.fromNamespaceAndPath(NAMESPACE, "pipeline/glass_composite"));
-		LOGGER.info("Built LYYS glass composite pipeline");
+		LOGGER.debug("Built LYYS glass composite pipeline");
+		return builder.build();
+	}
+
+	private static RenderPipeline buildStats() {
+		RenderPipeline.Builder builder = RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
+			.withBindGroupLayout(GLASS_PARAMS);
+		for (int i = 0; i < MAX_LAYERS; i++) {
+			builder.withBindGroupLayout(LAYER_POS_SAMPLERS[i]);
+		}
+		builder.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
+			.withVertexShader(shaderId("core/glass_stats"))
+			.withFragmentShader(shaderId("core/glass_stats"))
+			.withColorTargetState(ColorTargetState.DEFAULT)
+			.withLocation(Identifier.fromNamespaceAndPath(NAMESPACE, "pipeline/glass_stats"));
+		LOGGER.debug("Built LYYS glass stats pipeline");
 		return builder.build();
 	}
 

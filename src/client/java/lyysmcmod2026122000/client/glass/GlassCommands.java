@@ -37,6 +37,25 @@ public final class GlassCommands {
 					));
 					return 1;
 				}))
+				.then(ClientCommands.literal("adaptive")
+					.executes(context -> {
+						context.getSource().sendFeedback(Component.literal(
+							"§b[LYYS Glass] 自适应层数: " + (GlassConfig.get().adaptiveLayers ? "§a开启" : "§c关闭")
+						));
+						return 1;
+					})
+					.then(ClientCommands.literal("on").executes(context -> {
+						GlassConfig.get().adaptiveLayers = true;
+						GlassConfig.save();
+						context.getSource().sendFeedback(Component.literal("§a[LYYS Glass] 已开启自适应剥离层数"));
+						return 1;
+					}))
+					.then(ClientCommands.literal("off").executes(context -> {
+						GlassConfig.get().adaptiveLayers = false;
+						GlassConfig.save();
+						context.getSource().sendFeedback(Component.literal("§e[LYYS Glass] 已关闭自适应，固定跑最大层数"));
+						return 1;
+					})))
 				.then(ClientCommands.literal("reload").executes(context -> {
 					GlassConfig.load();
 					context.getSource().sendFeedback(Component.literal(
@@ -85,8 +104,10 @@ public final class GlassCommands {
 		GlassConfig config = GlassConfig.get();
 		source.sendFeedback(Component.literal("§b[LYYS Glass] 状态: " + (config.enabled ? "§a开启" : "§c关闭")));
 		source.sendFeedback(Component.literal("§b[LYYS Glass] 参数: §f" + config.paramSummary()));
-		source.sendFeedback(Component.literal("§7物理含义: thickness=玻璃厚度(方块, 0.125≈12.5cm), absorption=吸收倍率"));
-		source.sendFeedback(Component.literal("§7用法: /lyysglass <on|off|toggle|status|reload|save|reset|set <param> <value>>"));
+		source.sendFeedback(Component.literal("§b[LYYS Glass] 自适应层数: §f" + (config.adaptiveLayers ? "开启" : "关闭")
+			+ " §7(" + GlassRenderer.debugStatus() + ")"));
+		source.sendFeedback(Component.literal("§7物理含义: thickness=玻璃厚度(方块), dispersion=色散, roughness=反射柔化"));
+		source.sendFeedback(Component.literal("§7用法: /lyysglass <on|off|toggle|status|adaptive <on|off>|reload|save|reset|set <param> <value>>"));
 		return 1;
 	}
 }

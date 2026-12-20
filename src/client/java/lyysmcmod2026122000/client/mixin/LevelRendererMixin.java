@@ -32,11 +32,11 @@ public abstract class LevelRendererMixin {
 		final boolean hasWaterMask,
 		final CallbackInfo ci
 	) {
-		GlassRenderer.onClassicTransparency(chunkSectionsToRender, improvedFogTextures, hasWaterMask, renderPass);
+		GlassRenderer.onClassicTransparency(chunkSectionsToRender, renderPass);
 	}
 
 	@Inject(method = "executeOutline", at = @At("HEAD"))
 	private void lyys$runGlassPass(final FeatureRenderDispatcher.PreparedFrame featureFrame, final CallbackInfo ci) {
-		GlassRenderer.onAfterMainPass((LevelRenderer)(Object)this, this.chunkLayerSampler);
+		GlassRenderer.onAfterMainPass(this.chunkLayerSampler);
 	}
 }

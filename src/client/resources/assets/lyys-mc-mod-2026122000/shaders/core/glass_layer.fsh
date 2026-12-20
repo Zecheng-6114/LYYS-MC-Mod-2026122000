@@ -2,6 +2,7 @@
 #extension GL_ARB_separate_shader_objects : require
 
 #include <lyys-mc-mod-2026122000:glass_common.glsl>
+#include <lyys-mc-mod-2026122000:glass_params.glsl>
 
 #ifdef HAS_PREVIOUS_LAYER
 uniform sampler2D PrevPosSampler;
@@ -10,16 +11,16 @@ uniform sampler2D PrevDepthSampler;
 
 layout(location = 2) in vec2 texCoord0;
 layout(location = 3) in vec3 viewPos;
+layout(location = 4) flat in int glassIndex;
 
 // G-buffer 输出：
 // location 0: xyz = 视空间位置, w = 玻璃种类索引 + 1（0 表示无效）
-// location 1: xyz = 视空间法线, w 保留
+// location 1: xyz = 视空间法线（严格几何平面法线）, w = 微扰幅度（恒为 0）
 layout(location = 0) out vec4 layerPositionOut;
 layout(location = 1) out vec4 layerNormalOut;
 
 void main() {
-    int glassIndex = findGlassIndex(texCoord0);
-    if (glassIndex < 0) {
+    if (glassIndex < 0 || glassIndex >= LYYS_GLASS_MAX) {
         discard;
     }
 
@@ -38,12 +39,17 @@ void main() {
     }
 #endif
 
-    // 几何平面法线（视空间，朝向相机）；玻璃是完美正方体，不做任何边缘扰动或边框效果
-    vec3 normal = normalize(cross(dFdx(viewPos), dFdy(viewPos)));
-    if (dot(normal, viewPos) > 0.0) {
-        normal = -normal;
+    // 严格几何平面法线（视空间，朝向相机）：
+    // Minecraft 的玻璃是完美正方体，表面完全平整、无瑕疵，不做任何倒角、波纹或法线扰动。
+    vec3 geoNormal = normalize(cross(dFdx(viewPos), dFdy(viewPos)));
+    if (dot(geoNormal, viewPos) > 0.0) {
+        geoNormal = -geoNormal;
+    }
+    vec3 finalViewN = normalize(worldToViewDir(normalize(viewToWorldDir(geoNormal))));
+    if (dot(finalViewN, viewPos) > 0.0) {
+        finalViewN = -finalViewN;
     }
 
     layerPositionOut = vec4(viewPos, float(glassIndex + 1));
-    layerNormalOut = vec4(normal, 0.0);
+    layerNormalOut = vec4(finalViewN, 0.0);
 }

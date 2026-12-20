@@ -15,28 +15,30 @@ public final class GlassConfig {
 	private static final Logger LOGGER = LogUtils.getLogger();
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final Path PATH = FabricLoader.getInstance().getConfigDir().resolve("lyys-glass.json");
-	// 配置版本：v2 起为物理光学参数语义（旧版配置加载时会自动重置为物理默认值）
-	private static final int CONFIG_VERSION = 2;
+	public static final int CURRENT_VERSION = 6;
 
 	public static final List<String> PARAM_NAMES = List.of(
-		"refraction", "fresnel", "reflection", "thickness", "absorption"
+		"refraction", "fresnel", "reflection", "thickness", "absorption",
+		"dispersion", "roughness", "layers"
 	);
 
 	private static GlassConfig instance = new GlassConfig();
 
-	// 字段默认值为 0：旧配置没有 version 字段时不会被 Gson 覆盖，从而能触发迁移
-	public int version = 0;
+	public int version = CURRENT_VERSION;
 	public boolean enabled = true;
-	// 折射偏移倍率（1.0 = 真实物理折射）
+	public boolean adaptiveLayers = true;
 	public float refraction = 1.0f;
-	// 菲涅尔反射倍率（1.0 = 精确介质菲涅尔公式）
 	public float fresnel = 1.0f;
-	// 反射强度倍率（1.0 = 能量守恒）
 	public float reflection = 1.0f;
-	// 玻璃厚度（方块单位，1.0 = 1 格；0.125 = 1/8 格 = 2 像素 ≈ 12.5cm）
-	public float thickness = 0.125f;
-	// Beer-Lambert 吸收倍率
+	/** 几何折射厚度（方块）：越厚折射视差与边缘透镜感越强；染色吸收已与此厚度解耦 */
+	public float thickness = 0.55f;
 	public float absorption = 1.0f;
+	/** 色散强度：红/绿/蓝三通道折射率差，0 = 无色散 */
+	public float dispersion = 1.2f;
+	/** 反射/折射的轻微粗糙度（0 = 镜面，1 = 明显柔化） */
+	public float roughness = 0.06f;
+			/** 最大深度剥离层数（1..GlassPipelines.MAX_LAYERS）；自适应开启时仅作上限 */
+	public int maxLayers = 8;
 
 	private GlassConfig() {
 	}
@@ -48,43 +50,34 @@ public final class GlassConfig {
 	public static void load() {
 		if (Files.exists(PATH)) {
 			try {
-				String json = Files.readString(PATH, StandardCharsets.UTF_8);
-				GlassConfig parsed = GSON.fromJson(json, GlassConfig.class);
+				GlassConfig parsed = GSON.fromJson(Files.readString(PATH, StandardCharsets.UTF_8), GlassConfig.class);
 				if (parsed != null) {
-					if (parsed.version < CONFIG_VERSION) {
-						int oldVersion = parsed.version;
-						boolean wasEnabled = parsed.enabled;
-						parsed = new GlassConfig();
-						parsed.enabled = wasEnabled;
-						instance = parsed;
-						save();
-						LOGGER.info(
-							"原玻璃配置为旧版本 v{}，已迁移到物理光学配置 v{} 并保存（保留 enabled={}）",
-							oldVersion,
-							CONFIG_VERSION,
-							wasEnabled
-						);
-						return;
+					int fromVersion = parsed.version;
+					boolean migrated = fromVersion != CURRENT_VERSION;
+					if (fromVersion < 4) {
+						// v3 及更早版本把 thickness 当作染色吸收基准（0.125）；v4 起厚度只影响几何折射，迁移到更真实的厚度与色散默认值
+						parsed.thickness = 0.55f;
+						parsed.dispersion = 1.2f;
+						parsed.roughness = 0.06f;
 					}
 					parsed.sanitize();
+					parsed.version = CURRENT_VERSION;
 					instance = parsed;
-					LOGGER.info("Loaded glass config from {} ({})", PATH, instance.paramSummary());
+					if (migrated) {
+						save();
+					}
 					return;
 				}
 			} catch (Exception e) {
 				LOGGER.error("Failed to load glass config from {}, using defaults", PATH, e);
 			}
-		} else {
-			LOGGER.info("Glass config {} not found, using defaults", PATH);
 		}
-
 		instance = new GlassConfig();
 		save();
 	}
 
 	public static void save() {
 		try {
-			instance.version = CONFIG_VERSION;
 			Files.createDirectories(PATH.getParent());
 			Files.writeString(PATH, GSON.toJson(instance), StandardCharsets.UTF_8);
 		} catch (IOException e) {
@@ -101,7 +94,6 @@ public final class GlassConfig {
 		if (Float.isNaN(value) || Float.isInfinite(value)) {
 			return false;
 		}
-
 		float v = Math.max(0.0f, value);
 		switch (name.toLowerCase()) {
 			case "refraction" -> this.refraction = clamp(v, 0.0f, 3.0f);
@@ -109,29 +101,33 @@ public final class GlassConfig {
 			case "reflection" -> this.reflection = clamp(v, 0.0f, 3.0f);
 			case "thickness" -> this.thickness = clamp(v, 0.0f, 2.0f);
 			case "absorption" -> this.absorption = clamp(v, 0.0f, 3.0f);
+			case "dispersion" -> this.dispersion = clamp(v, 0.0f, 3.0f);
+			case "roughness" -> this.roughness = clamp(v, 0.0f, 1.0f);
+									case "layers" -> this.maxLayers = Math.round(clamp(v, 1.0f, GlassPipelines.MAX_LAYERS));
 			default -> {
 				return false;
 			}
 		}
-
 		save();
 		return true;
 	}
 
 	public String paramSummary() {
 		return String.format(
-			"refraction=%.2f fresnel=%.2f reflection=%.2f thickness=%.3f absorption=%.2f",
-			refraction, fresnel, reflection, thickness, absorption
+			"refraction=%.2f fresnel=%.2f reflection=%.2f thickness=%.3f absorption=%.2f dispersion=%.2f roughness=%.2f layers=%d",
+			refraction, fresnel, reflection, thickness, absorption, dispersion, roughness, maxLayers
 		);
 	}
 
 	private void sanitize() {
-		version = CONFIG_VERSION;
 		refraction = clamp(refraction, 0.0f, 3.0f);
 		fresnel = clamp(fresnel, 0.0f, 1.0f);
 		reflection = clamp(reflection, 0.0f, 3.0f);
 		thickness = clamp(thickness, 0.0f, 2.0f);
 		absorption = clamp(absorption, 0.0f, 3.0f);
+		dispersion = clamp(dispersion, 0.0f, 3.0f);
+		roughness = clamp(roughness, 0.0f, 1.0f);
+						maxLayers = Math.max(1, Math.min(GlassPipelines.MAX_LAYERS, maxLayers));
 	}
 
 	private static float clamp(float v, float min, float max) {

@@ -23,7 +23,6 @@
 		]
 	},
 	"mixins": [
-		"lyys-mc-mod-2026122000.mixins.json",
 		{
 			"config": "lyys-mc-mod-2026122000.client.mixins.json",
 			"environment": "client"

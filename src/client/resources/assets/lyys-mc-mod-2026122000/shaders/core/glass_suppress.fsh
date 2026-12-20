@@ -29,6 +29,7 @@ layout(location = 1) in float cylindricalVertexDistance;
 layout(location = 2) in vec4 vertexColor;
 layout(location = 3) in vec2 texCoord0;
 layout(location = 4) in float chunkVisibility;
+layout(location = 5) flat in int glassIndex;
 
 #ifndef OIT_ALPHA_ONLY
 layout(location = 0) out vec4 fragColor;
@@ -86,7 +87,7 @@ vec4 calculateFinalColor(vec4 color) {
 void main() {
     // Custom glass rendering is handled in a dedicated screen-space refraction pass.
     // Discard glass fragments here so they are not drawn by the vanilla translucent terrain path.
-    if (findGlassIndex(texCoord0) != -1) {
+    if (glassIndex >= 0) {
         discard;
     }
 
