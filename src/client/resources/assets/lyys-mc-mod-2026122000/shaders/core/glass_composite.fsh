@@ -256,13 +256,13 @@ vec3 sampleScreenEnvironment(vec3 origin, vec3 dirView, out float weight) {
     return texture(SceneSampler, safeUv).rgb;
 }
 
-// 屏幕空间反射：指数增长步长（52 步覆盖约 40 格）+ 深度差减速 + 穿透校验 + 6 次二分精化 + 距离/屏幕边缘渐隐。
+// 屏幕空间反射：指数增长步长（84 步覆盖约 56 格）+ 深度差减速 + 穿透校验 + 8 次二分精化 + 距离/屏幕边缘渐隐。
 // 起始位置带像素级 IGN 抖动以打散条带伪影；未命中时由调用方平滑回退到环境反射。
-const float SSR_MAX_DISTANCE = 40.0;
+const float SSR_MAX_DISTANCE = 56.0;
 
 vec4 traceScreenSpaceReflection(vec3 origin, vec3 direction, float jitter) {
-    const int MAX_STEPS = 64;
-    const int REFINE_STEPS = 7;
+    const int MAX_STEPS = 84;
+    const int REFINE_STEPS = 8;
     float t = 0.03 + jitter * 0.04;
     float previousT = 0.0;
 
@@ -337,7 +337,7 @@ vec4 traceScreenSpaceReflection(vec3 origin, vec3 direction, float jitter) {
                 // 轻微粗糙度：对命中点周边做小范围十字柔化
                 float rough = clamp(Params1.x, 0.0, 1.0);
                 if (rough > 0.001) {
-                    vec2 spread = texel * (1.8 + 12.0 * rough + 6.0 * rough * clamp(highT * 0.06, 0.0, 1.0));
+                    vec2 spread = texel * (1.6 + 14.0 * rough + 8.0 * rough * clamp(highT * 0.05, 0.0, 1.0));
                     vec3 blur = texture(SceneSampler, clamp(safeUV + vec2(spread.x, 0.0), vec2(0.001), vec2(0.999))).rgb
                         + texture(SceneSampler, clamp(safeUV - vec2(spread.x, 0.0), vec2(0.001), vec2(0.999))).rgb
                         + texture(SceneSampler, clamp(safeUV + vec2(0.0, spread.y), vec2(0.001), vec2(0.999))).rgb
@@ -467,9 +467,14 @@ void main() {
         originalLayerCount++;
     }
 
-    // 收集后层玻璃：直接读取当前像素自己的玻璃层栈。
-    // 不再从折射落点像素取层栈——远景斜视时折射落点紧邻方块玻璃边界，容易跨到相邻玻璃块，
-    // 把别人的前表面误当成后层叠加上去（双层反射/吸收），在玻璃边缘形成深色错位色块。
+    // 后层玻璃按折射落点读取，使双层玻璃与背景同步位移；但落点必须校验为同一玻璃面
+    // 或确实位于前玻璃后方的另一块玻璃，否则跨到相邻/前方玻璃块会把别人的表面误叠成后层。
+    vec2 refractedUV = refractedScreenUV(
+        frontP, front.incident, front.normal, IOR_BASE, front.thickness * float(originalLayerCount), Params0.x, baseUV
+    );
+    ivec2 screenMax = ivec2(ScreenInfo.xy) - ivec2(1);
+    ivec2 samplePixel = clamp(ivec2(refractedUV * ScreenInfo.xy), ivec2(0), screenMax);
+
     vec3 layerPositions[LYYS_MAX_LAYERS];
     vec3 layerNormals[LYYS_MAX_LAYERS];
     float layerPerturb[LYYS_MAX_LAYERS];
@@ -480,8 +485,35 @@ void main() {
     layerGlassIndex[0] = frontGlassIndex;
     int layerCount = 1;
 
-    for (int i = 1; i < layerBudget && layerCount < LYYS_MAX_LAYERS; i++) {
-        vec4 position = fetchLayerPosition(i, pixel);
+    ivec2 sourcePixel = pixel;
+    int startLayer = 1;
+    vec4 sampledFirst = fetchLayerPosition(0, samplePixel);
+    if (sampledFirst.a > 0.0) {
+        vec4 sampledNormal = fetchLayerNormal(0, samplePixel);
+        float planeOffset = dot(sampledFirst.xyz - frontP, frontN);
+        bool parallelFace = abs(dot(sampledNormal.xyz, frontN)) > 0.995;
+        if (abs(planeOffset) <= 0.08 && parallelFace) {
+            // 同一玻璃面上的相邻玻璃块：落点处层数必须与本像素一致，否则退回本像素层栈
+            int sampledLayers = 1;
+            for (int i = 1; i < layerBudget; i++) {
+                if (fetchLayerPosition(i, samplePixel).a <= 0.0) {
+                    break;
+                }
+                sampledLayers++;
+            }
+            if (sampledLayers == originalLayerCount) {
+                sourcePixel = samplePixel;
+                startLayer = 1;
+            }
+        } else if (planeOffset <= -0.15 && parallelFace) {
+            // 落点落在前玻璃后方的另一块平行玻璃上：从该像素最近层开始收集
+            sourcePixel = samplePixel;
+            startLayer = 0;
+        }
+    }
+
+    for (int i = startLayer; i < layerBudget && layerCount < LYYS_MAX_LAYERS; i++) {
+        vec4 position = fetchLayerPosition(i, sourcePixel);
         if (position.a <= 0.0) {
             break;
         }
@@ -490,7 +522,7 @@ void main() {
             break;
         }
         layerPositions[layerCount] = position.xyz;
-        vec4 normalData = fetchLayerNormal(i, pixel);
+        vec4 normalData = fetchLayerNormal(i, sourcePixel);
         layerNormals[layerCount] = normalData.xyz;
         layerPerturb[layerCount] = normalData.w;
         layerGlassIndex[layerCount] = glassIndex;
