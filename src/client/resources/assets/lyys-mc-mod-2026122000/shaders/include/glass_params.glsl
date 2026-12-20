@@ -3,8 +3,8 @@
 
 layout(std140) uniform GlassParams {
     vec4 Params0;       // x refraction, y fresnel, z reflection, w dispersion
-    vec4 Params1;       // x roughness, y thickness(方块), z noise(表面波纹), w absorption
-    vec4 Params2;       // x edge(边缘倒角), y reserved, z time(秒), w reserved
+    vec4 Params1;       // x roughness, y thickness(方块), z reserved(已无表面波纹), w absorption
+    vec4 Params2;       // x reserved(已无边缘倒角), y reserved, z time(秒), w reserved
     vec4 SkyHorizon;    // rgb, a = cloudiness(0 晴 ~ 1 雨)
     vec4 SkyZenith;     // rgb, a = dayFactor(0 夜 ~ 1 昼)
     vec4 GroundColor;   // rgb, a = weatherDim

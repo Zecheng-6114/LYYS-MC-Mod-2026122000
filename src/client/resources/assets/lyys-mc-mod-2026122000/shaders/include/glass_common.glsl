@@ -7,7 +7,7 @@ layout(std140) uniform GlassTable {
     vec4 Header; // x = entry count
     vec4 GlassRect[LYYS_GLASS_MAX]; // xy = uv0, zw = uv1
     vec4 GlassInfo[LYYS_GLASS_MAX]; // rgb = absorption tint, a = density
-    vec4 GlassAux[LYYS_GLASS_MAX];  // x = kind (0 body, 1 pane edge, 2 tinted, 3 white frosted)
+    vec4 GlassAux[LYYS_GLASS_MAX];  // x = kind (0 普通/染色玻璃与玻璃板本体, 2 遮光玻璃, 4 玻璃板窄边面标记)
 };
 
 int findGlassIndex(vec2 uv) {

@@ -36,14 +36,17 @@ public final class GlassSpriteTable {
 		java.util.List<Entry> entries = new java.util.ArrayList<>();
 		// 普通玻璃：模拟真实浮法玻璃的淡青绿色铁杂质吸收，透光但带一点青绿，区别于白色染色玻璃
 		entries.add(new Entry("block/glass", 0.90f, 0.97f, 0.95f, 0.30f, 0.0f));
-		entries.add(new Entry("block/glass_pane_top", 0.90f, 0.97f, 0.95f, 0.42f, 1.0f));
+		// 玻璃板边缘/接缝窄条面（glass_pane_top）：参数与玻璃本体一致（材质抹掉），
+		// kind=4 仅用于标记：其中水平朝上/朝下的面（上下玻璃板相接处的接缝面）在玻璃层着色器中剔除，
+		// 避免上下叠放的玻璃板中间出现一道多余的面；竖直的窄侧边仍按普通玻璃渲染。
+		entries.add(new Entry("block/glass_pane_top", 0.90f, 0.97f, 0.95f, 0.30f, 4.0f));
 
 		String[] names = {
 			"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
 			"light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"
 		};
 		float[][] tints = {
-			// 白色染色玻璃：乳白雾化（kind=3，着色器里额外叠加散射雾白），与普通玻璃的清透青绿区分开
+			// 白色染色玻璃与其他染色玻璃一样按清透介质处理，没有额外雾化或自发光
 			{0.930f, 0.935f, 0.930f},
 			{0.95f, 0.55f, 0.15f},
 			{0.85f, 0.35f, 0.80f},
@@ -67,10 +70,9 @@ public final class GlassSpriteTable {
 			float r = tints[i][0];
 			float g = tints[i][1];
 			float b = tints[i][2];
-			// kind=3：白色染色玻璃（乳白雾化散射），其余染色玻璃 kind=0
-			float kind = name.equals("white") ? 3.0f : 0.0f;
-			entries.add(new Entry("block/" + name + "_stained_glass", r, g, b, 1.35f, kind));
-			entries.add(new Entry("block/" + name + "_stained_glass_pane_top", r, g, b, 1.35f, kind));
+			// 玻璃板主表面同样使用 block/<color>_stained_glass；窄边缘 pane_top 与染色玻璃本体同参数、材质抹掉
+			entries.add(new Entry("block/" + name + "_stained_glass", r, g, b, 1.35f, 0.0f));
+			entries.add(new Entry("block/" + name + "_stained_glass_pane_top", r, g, b, 1.35f, 4.0f));
 		}
 
 		entries.add(new Entry("block/tinted_glass", 0.22f, 0.23f, 0.26f, 1.25f, 2.0f));

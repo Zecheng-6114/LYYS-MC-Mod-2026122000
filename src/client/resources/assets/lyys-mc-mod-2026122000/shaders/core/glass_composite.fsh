@@ -84,9 +84,6 @@ struct LayerOptics {
     float thickness;
     vec3 normal;
     vec3 incident;
-    // 乳白雾化散射（白色染色玻璃）：haze 为散射占比，hazeColor 为散射出的雾白光颜色
-    float haze;
-    vec3 hazeColor;
 };
 
 // 把深度纹理中的设备深度转成沿视线到相机的正距离（与 vanilla oit_common 公式一致）
@@ -387,21 +384,6 @@ LayerOptics evaluateLayer(vec3 P, vec3 N, int glassIndex, float perturbMagnitude
     result.normal = normal;
     result.incident = incident;
 
-    // 白色染色玻璃（kind=3）：乳白雾化散射，把一部分透射光变成均匀的雾白散射光，
-    // 同时保留吸收与菲涅尔反射，使其与普通玻璃的清透青绿明显区分。
-    float kind = GlassAux[glassIndex].x;
-    if (kind > 2.5 && kind < 3.5) {
-        // 散射光强跟随天空环境亮度：白天接近雾白，夜晚/阴天按天空亮度衰减，避免看起来自发光
-        vec3 skyLit = mix(SkyHorizon.rgb, SkyZenith.rgb, 0.35);
-        float skyLum = dot(skyLit, vec3(0.299, 0.587, 0.114));
-        float ambient = clamp(skyLum / 0.60, 0.0, 1.0);
-        result.haze = 0.44;
-        result.hazeColor = vec3(0.86, 0.88, 0.90) * ambient;
-    } else {
-        result.haze = 0.0;
-        result.hazeColor = vec3(0.0);
-    }
-
     // 环境反射：优先屏幕空间反射真实场景，未命中时把反射方向投影到屏幕采样真实天空/远山，
     // 投影出屏时才回退到解析天空环境反射
     vec3 reflectedView = reflect(incident, normal);
@@ -420,10 +402,10 @@ LayerOptics evaluateLayer(vec3 P, vec3 N, int glassIndex, float perturbMagnitude
     return result;
 }
 
-// 单层玻璃作用于其后方颜色：吸收后的透射光 + 菲涅尔反射 + 雾化散射白光
+// 单层玻璃作用于其后方颜色：染色吸收后的透射光 + 菲涅尔反射。
+// 所有染色玻璃（含白色）都按同一种清透介质处理，没有额外磨砂或自发光。
 vec3 applyLayer(vec3 behind, LayerOptics layer) {
-    float clear = 1.0 - layer.haze;
-    return behind * (layer.transmittance * clear) + layer.reflection + layer.hazeColor * layer.haze;
+    return behind * layer.transmittance + layer.reflection;
 }
 
 vec3 sampleRefractedScene(vec3 P, vec3 incident, vec3 normal, float thickness, vec2 baseUV) {
