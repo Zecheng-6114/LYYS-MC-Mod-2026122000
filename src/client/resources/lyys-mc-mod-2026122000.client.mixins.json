@@ -3,7 +3,11 @@
 	"package": "lyysmcmod2026122000.client.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"ExampleClientMixin"
+		"ChunkSectionLayerMixin",
+		"GameRendererMixin",
+		"LevelRendererMixin",
+		"PreparedFrameMixin",
+		"SubmitNodeCollectionMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1
